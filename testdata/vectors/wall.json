@@ -1,0 +1,80 @@
+{
+  "about": "Which paths a wall keeps. `under` names the start of a part: the path itself and everything below it. A path is kept when, read segment by segment as the most forgiving server would read it, it stands in the part at any point: a server that does not resolve dots finds a route by the path as it is written, so a path that enters the part and leaves it again by dots is kept as well. Every implementation of the wall is held to this list.",
+  "deepest": 64,
+  "about_deepest": "A path is read to this many segments. One with more is no page of a site, and reading on would cost time that whoever writes a long address decides: every wall keeps it.",
+  "parts": [
+    {
+      "under": "/admin",
+      "kept": [
+        "/admin",
+        "/admin/",
+        "/admin/users",
+        "/ADMIN",
+        "/Admin/Users",
+        "/admin//users",
+        "//admin/users",
+        "/%61dmin/users",
+        "/admin%2Fusers",
+        "\\admin\\users",
+        "/admin;v=1/users",
+        "/public/../admin/users",
+        "/admin/..",
+        "/admin/../users",
+        "/admin/%2e%2e/users",
+        "/admin/.%2E/users",
+        "/admin/..;/users",
+        "/admin/users/../../about",
+        "/x/../admin/%2e%2e/y",
+        "/admin/./users",
+        "/admin\\..\\about"
+      ],
+      "left": [
+        "/",
+        "/about",
+        "/administrator",
+        "/admin-old",
+        "/admins/1",
+        "/public/admin",
+        "/a/admin",
+        "/adm%69",
+        "/administrator/../about",
+        "/public/admin/../../about"
+      ]
+    },
+    {
+      "under": "/admin/",
+      "kept": [
+        "/admin",
+        "/admin/users"
+      ],
+      "left": [
+        "/administrator"
+      ]
+    },
+    {
+      "under": "/API/v1/Admin",
+      "kept": [
+        "/api/v1/admin",
+        "/api/v1/admin/users",
+        "/api/v1/admin/../users"
+      ],
+      "left": [
+        "/api/v1",
+        "/api/v1/administer",
+        "/api/admin"
+      ]
+    },
+    {
+      "under": "/büro",
+      "kept": [
+        "/büro",
+        "/b%C3%BCro/akten",
+        "/B%c3%bcro"
+      ],
+      "left": [
+        "/buro",
+        "/b%FCro"
+      ]
+    }
+  ]
+}

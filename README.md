@@ -1,0 +1,191 @@
+# site-paths for Go
+
+Stop your site from telling strangers which private routes exist.
+
+If `/admin/reports` answers "sign in" and a made-up address answers
+"not found", anybody can tell that your site has a reports page without
+seeing a single report. Asking for a list of names gives the list of
+what you have. Scanners do that in the first minutes of an attack, and
+what they try next is built on it.
+[Why hide whether a route exists?](https://github.com/webodik/toller-web/blob/main/docs/why.md)
+
+This is the wall for Go: in your server, it answers every path of a
+private part alike, there or not, for whoever your own code does not
+let in. It is a middleware for `net/http`, tested before the standard
+library's router, chi, Gin and Echo.
+
+No dependencies. Apache-2.0.
+
+## Install
+
+```sh
+go get github.com/webodik/site-paths-go
+```
+
+Go 1.22 or later.
+
+## Quick start
+
+**1. Ask your deployment what it gives away.** The check is one command
+for a site written in anything, and needs Node.js where it runs, which
+is not on your server. Name the private part and one route in it that
+exists, at the address your visitors use:
+
+```sh
+npx -p site-paths site-paths-check --url https://staging.shop.example --under /admin --has /admin/reports
+```
+
+It asks as a stranger for that route and for made-up names beside it.
+If anything tells them apart, it says what and ends with 1.
+[What the check asks and what it takes](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
+**2. If it fails, put a wall around your router:**
+
+```go
+import sitepaths "github.com/webodik/site-paths-go"
+
+mux := http.NewServeMux()
+// ... your routes ...
+
+wall := sitepaths.Wall(sitepaths.Options{
+	Under: "/admin",
+	Allow: func(r *http.Request) bool { return roleOf(r) == "staff" },
+})
+log.Fatal(http.ListenAndServe(":8080", wall(mux)))
+```
+
+`Allow` is your own decision about who is let in. Whoever is not gets
+the same plain `404` for every path under `/admin`, so a route that is
+there and one that is not look the same, and the request never reaches
+your router. Staff go on to your routes as before.
+
+**3. Run the check again, and keep it where your tests run.** It fails
+when a later change lets an answer tell again.
+
+## Where the wall goes
+
+Around the whole router, and inside whatever says who is signed in:
+
+```go
+http.ListenAndServe(":8080", sessions(wall(router)))
+```
+
+A wall asks your function before your site looks a route up. That order
+is the point, and a router breaks it from inside: it answers some
+requests itself, before any handler or middleware of yours, and only
+where a route is there.
+
+| Router | What it answers by itself where a route is there | The wall |
+| --- | --- | --- |
+| `http.ServeMux` | Sends `/admin/reports` on to `/admin/reports/`; `405` for another method | `wall(mux)` |
+| chi | `405` for another method | `router.Use(wall)`, or `wall(router)` |
+| Gin | Sends `/admin/users/` on to `/admin/users`, before any middleware given to `engine.Use` | `wall(engine)` |
+| Echo | `405` for another method | `wall(e)` |
+
+Gin and Echo are handlers themselves, so the wall goes where the server
+is started: `http.ListenAndServe(":8080", wall(engine))`, in place of
+`engine.Run(":8080")`.
+
+chi runs what is given to `router.Use` before it looks a route up, so
+the wall may be one of those, after the middleware that says who is
+signed in. Nothing above it may answer by which routes there are.
+
+**Who is signed in.** `Allow` is given the `*http.Request`. With
+`net/http` and chi, read what your session middleware left in the
+request's context. Gin and Echo keep that in a context of their own,
+which is made inside the engine, where the wall is not: there `Allow`
+reads the request itself, its cookie or token, with the function your
+middleware reads it with.
+
+Fiber is not built on `net/http`, and this is not for it.
+
+## What it hides, and what it does not
+
+A wall hides which routes its part has. It does not hide that a part is
+kept: what a caller who is kept out gets says `Cache-Control: private,
+no-store`, so that a cache between does not give it to whoever asks
+next, the staff among them, and your site's own `404` may say
+otherwise. The check notes that with a warning and does not fail for
+it.
+
+If that matters to you, give the wall the handler that makes your
+site's page for a missing path, as `Missing`, and have that page say
+the same of caches. On chi that is one handler for both:
+
+```go
+router.NotFound(nothingHere) // sets Cache-Control: private, no-store
+router.Use(sitepaths.Wall(sitepaths.Options{
+	Under:   "/admin",
+	Allow:   isStaff,
+	Missing: router.NotFoundHandler(),
+}))
+```
+
+On `http.ServeMux`, `http.NotFoundHandler()` writes what the router
+writes by itself. On Gin and Echo, give a handler that writes what your
+own handler for a missing route writes.
+
+Your answers to the staff are yours to keep from caches, with
+`Cache-Control: private` or `no-store`. A cache in front of the site
+that keeps one gives it to whoever asks next, and never asks the wall.
+
+## Options
+
+| Option | |
+| --- | --- |
+| `Under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it |
+| `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under` |
+| `Allow` | `func(*http.Request) bool`: only `true` lets a caller in. A panic in it keeps the caller out. It is not cut short, so give what it asks a time limit of its own |
+| `Missing` | An `http.Handler` that answers a caller who is kept out, in place of the plain `404`. It is given the request as it came. Where it panics or sends nothing, the plain `404` is answered |
+
+`Wall` panics when it is made with no part or two, or with no `Allow`:
+a wall that keeps nothing is not one to find out about later.
+
+## How a path is read
+
+A wall keeps a path that stands in its part at any point as it is read,
+segment by segment, and not only where it ends: `/admin/../users` is
+kept by a wall under `/admin`, since a server that does not resolve
+dots finds a route by it. Escapes are decoded, a backslash or a doubled
+slash is one slash, what follows a semicolon in a segment is left out,
+and the letters A to Z are made small. A path of more than 64 segments
+is kept by every wall. `sitepaths.Plain` gives a path as it is read.
+
+A wall inside `http.StripPrefix` reads the path as it was sent and as
+it is passed on, so its part may be named from the top of the site or
+from where it is mounted.
+
+The reading is held to two lists that the walls for every language
+share, in [`testdata/vectors`](testdata/vectors): how a path reads
+however it is spelled, and which paths a wall keeps. They are copies of
+[the lists beside the other walls](https://github.com/webodik/toller-web/tree/main/vectors).
+
+A wall keeps what is asked for, and not what the site publishes of
+itself. If yours serves a description of its API, leave the part's
+routes out of it: the check reads `/openapi.json`, `/swagger.json` and
+`/v3/api-docs` for them.
+
+## The other walls, and being told
+
+The walls for JavaScript and Python, and the check, are in
+[toller-web](https://github.com/webodik/toller-web). Being told who came
+asking is the JavaScript package's hand-off, and is not here.
+
+## Tests
+
+```sh
+go test ./...                 # the package, and the wall before http.ServeMux
+(cd sites && go test ./...)   # before chi, Gin and Echo: a module of its own
+```
+
+Each router runs behind a real server. That much needs nothing but Go
+and fetches nothing. With the check named, each is asked by it as
+well, which needs Node.js:
+
+```sh
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.3 site-paths-check" go test ./...
+```
+
+## License
+
+Apache-2.0: see `LICENSE`.

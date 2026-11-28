@@ -1,0 +1,203 @@
+package sitepaths
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"testing"
+)
+
+// site is a small site: it says which path it was asked for.
+var site = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+	_, _ = io.WriteString(response, "site "+request.URL.Path)
+})
+
+func nobody(*http.Request) bool { return false }
+
+// asked asks a handler as a server would for a path as it is written:
+// the status, the headers and the body.
+func asked(t *testing.T, handler http.Handler, method, written string, headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(method, "/", nil)
+	// A server gives the path decoded, and as it was written beside.
+	// What it could not read as an address never reaches a handler from
+	// a real server, and is given here as it is.
+	if parsed, err := url.ParseRequestURI(written); err == nil {
+		request.URL = parsed
+	} else {
+		request.URL = &url.URL{Path: written}
+	}
+	request.RequestURI = written
+	for at := 0; at+1 < len(headers); at += 2 {
+		request.Header.Set(headers[at], headers[at+1])
+	}
+	answer := httptest.NewRecorder()
+	handler.ServeHTTP(answer, request)
+	return answer
+}
+
+func TestWhoeverIsNotLetInIsAnsweredAlikeForEveryPathOfThePart(t *testing.T) {
+	var listed wallList
+	vectors(t, "wall.json", &listed)
+	for _, one := range listed.Parts {
+		kept := Wall(Options{Under: one.Under, Allow: nobody})(site)
+		for _, path := range one.Kept {
+			answer := asked(t, kept, "GET", path)
+			if answer.Code != http.StatusNotFound || answer.Body.String() != "Not Found\n" || answer.Header().Get("Cache-Control") != "private, no-store" {
+				t.Errorf("%s does not keep %s: %d %q", one.Under, path, answer.Code, answer.Body)
+			}
+		}
+		for _, path := range one.Left {
+			if answer := asked(t, kept, "GET", path); answer.Code != http.StatusOK {
+				t.Errorf("%s keeps %s", one.Under, path)
+			}
+		}
+	}
+}
+
+func TestOnlyTrueLetsACallerIn(t *testing.T) {
+	failing := func(*http.Request) bool { panic("the session store is down") }
+	for name, allow := range map[string]func(*http.Request) bool{"true": func(*http.Request) bool { return true }, "false": nobody, "a panic": failing} {
+		answer := asked(t, Wall(Options{Under: "/admin", Allow: allow})(site), "GET", "/admin/users")
+		if let := answer.Code == http.StatusOK; let != (name == "true") {
+			t.Errorf("%s: let in %v", name, let)
+		}
+	}
+	// The decision is given the request, with what the site's sign-in left on it.
+	staff := Wall(Options{Under: "/admin", Allow: func(request *http.Request) bool { return request.Header.Get("X-Signed-In-As") == "staff" }})(site)
+	if answer := asked(t, staff, "GET", "/admin/users", "X-Signed-In-As", "staff"); answer.Body.String() != "site /admin/users" {
+		t.Errorf("the staff: %d %q", answer.Code, answer.Body)
+	}
+	if answer := asked(t, staff, "GET", "/admin/users", "X-Signed-In-As", "customer"); answer.Code != http.StatusNotFound {
+		t.Errorf("a customer: %d", answer.Code)
+	}
+}
+
+func TestACallerWhoIsKeptOutIsAnsweredByTheSitesOwnHandlerAndTheSiteIsNotAsked(t *testing.T) {
+	reached := 0
+	counting := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		reached++
+		site.ServeHTTP(response, request)
+	})
+	own := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("Content-Type", "text/html")
+		response.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(response, "<h1>no such page</h1>")
+	})
+	kept := Wall(Options{Under: "/admin", Allow: nobody, Missing: own})(counting)
+	there, notThere := asked(t, kept, "GET", "/admin/users?page=2"), asked(t, kept, "GET", "/admin/qzvkp")
+	if there.Code != http.StatusNotFound || there.Body.String() != "<h1>no such page</h1>" || there.Header().Get("Content-Type") != "text/html" {
+		t.Errorf("a route that is there: %d %q %v", there.Code, there.Body, there.Header())
+	}
+	if there.Code != notThere.Code || there.Body.String() != notThere.Body.String() {
+		t.Errorf("a route that is there and one that is not are answered apart")
+	}
+	if reached != 0 {
+		t.Errorf("the site was asked %d times for a caller who is kept out", reached)
+	}
+	// A question without a body is answered without one.
+	if answer := asked(t, Wall(Options{Under: "/admin", Allow: nobody})(site), "HEAD", "/admin/users"); answer.Code != http.StatusNotFound || answer.Body.Len() != 0 || answer.Header().Get("Content-Length") != "10" {
+		t.Errorf("HEAD: %d %q %v", answer.Code, answer.Body, answer.Header())
+	}
+}
+
+func TestAHandlerMountedBelowAnotherKeepsItsPartHoweverItIsNamed(t *testing.T) {
+	// As http.StripPrefix mounts one: it is passed the rest of the path.
+	for _, under := range []string{"/staff", "/office/staff"} {
+		mounted := http.StripPrefix("/office", Wall(Options{Under: under, Allow: nobody})(site))
+		for path, kept := range map[string]bool{"/office/staff/users": true, "/office/staff/%2e%2e/x": true, "/office/about": false} {
+			if answer := asked(t, mounted, "GET", path); (answer.Code == http.StatusNotFound) != kept {
+				t.Errorf("under %s, %s: %d", under, path, answer.Code)
+			}
+		}
+	}
+}
+
+func TestAPathIsReadAsItWasSentAndNoFurther(t *testing.T) {
+	kept := Wall(Options{Under: "/admin", Allow: nobody})(site)
+	for written, is := range map[string]bool{
+		// A proxy is asked with the whole address.
+		"http://shop.internal/admin/users": true,
+		"http://shop.internal/about":       false,
+		// An address inside a path is a part of that path.
+		"/go/http://elsewhere.internal/admin/users": false,
+		// A percent sign the server has decoded already is no escape:
+		// the site finds no route of the part by it.
+		"/%2561dmin/users": false,
+		// What follows the question mark is no path.
+		"/about?next=/admin/users": false,
+	} {
+		if answer := asked(t, kept, "GET", written); (answer.Code == http.StatusNotFound) != is {
+			t.Errorf("%s: %d", written, answer.Code)
+		}
+	}
+	// A request with no path, as OPTIONS * is, goes on to the site.
+	if answer := asked(t, kept, "OPTIONS", "*"); answer.Code != http.StatusOK {
+		t.Errorf("OPTIONS *: %d", answer.Code)
+	}
+}
+
+func TestAWallKeepsOnePartAndNeedsADecision(t *testing.T) {
+	for name, wrong := range map[string]Options{
+		"no part":     {Allow: nobody},
+		"two parts":   {Under: "/admin", Match: regexp.MustCompile("x"), Allow: nobody},
+		"no decision": {Under: "/admin"},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("a wall with %s was made", name)
+				}
+			}()
+			Wall(wrong)
+		}()
+	}
+	if answer := asked(t, Wall(Options{Match: regexp.MustCompile(`^/internal/`), Allow: nobody})(site), "GET", "/Internal/ops"); answer.Code != http.StatusNotFound {
+		t.Errorf("a pattern: %d", answer.Code)
+	}
+}
+
+func TestWhatACallerWhoIsKeptOutGetsIsA404ThatNoCacheMayKeepHoweverItIsMade(t *testing.T) {
+	public := func(response http.ResponseWriter) { response.Header().Set("Cache-Control", "public, max-age=60") }
+	for name, missing := range map[string]http.Handler{
+		"the wall's own": nil,
+		"a page that says otherwise of caches": http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			public(response)
+			http.Error(response, "nothing here", http.StatusNotFound)
+		}),
+		"hints sent before the page": http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			response.Header().Set("Link", "</style.css>; rel=preload; as=style")
+			response.WriteHeader(http.StatusEarlyHints)
+			public(response)
+			http.Error(response, "nothing here", http.StatusNotFound)
+		}),
+		"a page sent on before it is done": http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			public(response)
+			response.WriteHeader(http.StatusNotFound)
+			response.(http.Flusher).Flush()
+			_, _ = io.WriteString(response, "nothing here")
+		}),
+		"nothing at all": http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			public(response)
+			response.Header().Set("Content-Encoding", "gzip")
+		}),
+		"a failure before anything is sent": http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+			public(response)
+			panic("the page could not be made")
+		}),
+	} {
+		server := httptest.NewServer(Wall(Options{Under: "/admin", Allow: nobody, Missing: missing})(site))
+		answer, err := http.Get(server.URL + "/admin/users")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		body, _ := io.ReadAll(answer.Body)
+		answer.Body.Close()
+		server.Close()
+		if answer.StatusCode != http.StatusNotFound || answer.Header.Get("Cache-Control") != "private, no-store" || len(body) == 0 || answer.Header.Get("Content-Encoding") != "" {
+			t.Errorf("%s: %d %q %v", name, answer.StatusCode, body, answer.Header)
+		}
+	}
+}
