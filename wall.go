@@ -30,6 +30,8 @@
 package sitepaths
 
 import (
+	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"regexp"
@@ -48,8 +50,9 @@ type Options struct {
 	// (see Plain).
 	Match *regexp.Regexp
 	// Allow is the site's own decision: it answers true for a caller
-	// who is let in. A panic means that the caller is not. It is not
-	// cut short: give what it asks a time of its own to answer in.
+	// who is let in. A panic means that the caller is not, and is
+	// written where the server writes what goes wrong. It is not cut
+	// short: give what it asks a time of its own to answer in.
 	Allow func(*http.Request) bool
 	// Missing answers a caller who is kept out, in place of the wall's
 	// own bare 404: the site's page for a path it does not have. It is
@@ -73,6 +76,14 @@ const nothingThere = "Not Found\n"
 func Wall(options Options) func(http.Handler) http.Handler {
 	if (options.Under == "") == (options.Match == nil) {
 		panic("sitepaths: a wall keeps what is under a path, or what fits a pattern")
+	}
+	// A setting that was read from nowhere names nothing, and would
+	// keep the whole of a site.
+	if options.Under != "" && strings.TrimSpace(options.Under) == "" {
+		panic("sitepaths: the start of a wall's part names nothing: the whole of a site is `/`")
+	}
+	if options.Match != nil && strings.TrimSpace(options.Match.String()) == "" {
+		panic("sitepaths: the pattern of a wall names nothing: the whole of a site is under `/`")
 	}
 	if options.Allow == nil {
 		panic("sitepaths: a wall needs the site's own decision of who is let in")
@@ -127,12 +138,12 @@ func (kept part) covers(one reading) bool {
 // was before something above the wall wrote it anew.
 func (kept part) asked(request *http.Request) bool {
 	passed := request.URL.EscapedPath()
-	if kept.covers(read(passed)) {
+	if kept.covers(read(passed, false)) {
 		return true
 	}
 	// Mostly the two are one path, and it is read once.
 	asSent, has := sent(request)
-	return has && asSent != passed && kept.covers(read(asSent))
+	return has && asSent != passed && kept.covers(read(asSent, false))
 }
 
 // sent is the path of a request as it was sent, where it has one.
@@ -152,14 +163,27 @@ func sent(request *http.Request) (string, bool) {
 }
 
 // allows asks the site's own decision. Whatever goes wrong in it, the
-// caller is not let in.
+// caller is not let in, and what went wrong is reported.
 func allows(allow func(*http.Request) bool, request *http.Request) (let bool) {
 	defer func() {
-		if recover() != nil {
+		if failed := recover(); failed != nil {
+			report(request, failed)
 			let = false
 		}
 	}()
 	return allow(request)
+}
+
+// report writes what went wrong in the owner's code where the server
+// writes what goes wrong, as it does for a handler that fails, so that a
+// mistake there does not keep the staff out unseen.
+func report(request *http.Request, failed any) {
+	said := fmt.Sprintf("sitepaths: a wall went on without its owner's code, which failed: %v", failed)
+	if server, ok := request.Context().Value(http.ServerContextKey).(*http.Server); ok && server.ErrorLog != nil {
+		server.ErrorLog.Print(said)
+		return
+	}
+	log.Print(said)
 }
 
 // refuse answers a caller who is kept out: as the site's own handler
@@ -170,9 +194,12 @@ func refuse(missing http.Handler, response http.ResponseWriter, request *http.Re
 	header := response.Header()
 	if missing != nil {
 		before := header.Clone()
-		try(missing, kept, request)
+		failed := try(missing, kept, request)
 		if kept.answered {
 			return
+		}
+		if !failed {
+			report(request, "what answers a caller who is kept out answered nothing")
 		}
 		// What it said of an answer that it did not send is taken back.
 		clear(header)
@@ -186,10 +213,17 @@ func refuse(missing http.Handler, response http.ResponseWriter, request *http.Re
 	}
 }
 
-// try has the site's own handler answer, whatever goes wrong in it.
-func try(missing http.Handler, response http.ResponseWriter, request *http.Request) {
-	defer func() { _ = recover() }()
+// try has the site's own handler answer, and says whether it failed.
+// Whatever goes wrong in it is reported, and nothing else comes of it.
+func try(missing http.Handler, response http.ResponseWriter, request *http.Request) (failed bool) {
+	defer func() {
+		if wrong := recover(); wrong != nil {
+			report(request, wrong)
+			failed = true
+		}
+	}()
 	missing.ServeHTTP(response, request)
+	return false
 }
 
 // uncached writes an answer that no cache between may keep, whatever

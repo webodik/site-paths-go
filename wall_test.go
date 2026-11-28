@@ -2,10 +2,12 @@ package sitepaths
 
 import (
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -57,7 +59,16 @@ func TestWhoeverIsNotLetInIsAnsweredAlikeForEveryPathOfThePart(t *testing.T) {
 	}
 }
 
+// quietly keeps what a wall writes of a failure out of what the tests
+// write, for as long as a test that makes one fail runs.
+func quietly(t *testing.T) {
+	before := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(before) })
+}
+
 func TestOnlyTrueLetsACallerIn(t *testing.T) {
+	quietly(t)
 	failing := func(*http.Request) bool { panic("the session store is down") }
 	for name, allow := range map[string]func(*http.Request) bool{"true": func(*http.Request) bool { return true }, "false": nobody, "a panic": failing} {
 		answer := asked(t, Wall(Options{Under: "/admin", Allow: allow})(site), "GET", "/admin/users")
@@ -144,6 +155,10 @@ func TestAWallKeepsOnePartAndNeedsADecision(t *testing.T) {
 		"no part":     {Allow: nobody},
 		"two parts":   {Under: "/admin", Match: regexp.MustCompile("x"), Allow: nobody},
 		"no decision": {Under: "/admin"},
+		// A setting that was read from nowhere names nothing, and would
+		// keep the whole of a site.
+		"a start that names nothing":   {Under: " ", Allow: nobody},
+		"a pattern that names nothing": {Match: regexp.MustCompile(""), Allow: nobody},
 	} {
 		func() {
 			defer func() {
@@ -160,6 +175,7 @@ func TestAWallKeepsOnePartAndNeedsADecision(t *testing.T) {
 }
 
 func TestWhatACallerWhoIsKeptOutGetsIsA404ThatNoCacheMayKeepHoweverItIsMade(t *testing.T) {
+	quietly(t)
 	public := func(response http.ResponseWriter) { response.Header().Set("Cache-Control", "public, max-age=60") }
 	for name, missing := range map[string]http.Handler{
 		"the wall's own": nil,
@@ -199,5 +215,53 @@ func TestWhatACallerWhoIsKeptOutGetsIsA404ThatNoCacheMayKeepHoweverItIsMade(t *t
 		if answer.StatusCode != http.StatusNotFound || answer.Header.Get("Cache-Control") != "private, no-store" || len(body) == 0 || answer.Header.Get("Content-Encoding") != "" {
 			t.Errorf("%s: %d %q %v", name, answer.StatusCode, body, answer.Header)
 		}
+	}
+}
+
+func TestWhatGoesWrongInTheOwnersCodeKeepsTheCallerOutAndIsWrittenWhereTheServerWrites(t *testing.T) {
+	failing := Wall(Options{
+		Under:   "/admin",
+		Allow:   func(*http.Request) bool { panic("the list of the staff could not be read") },
+		Missing: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("the page could not be made") }),
+	})(site)
+	// Behind a server, where the server writes what goes wrong.
+	var written strings.Builder
+	server := httptest.NewUnstartedServer(failing)
+	server.Config.ErrorLog = log.New(&written, "", 0)
+	server.Start()
+	answer, err := http.Get(server.URL + "/admin/users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer.Body.Close()
+	server.Close()
+	if answer.StatusCode != http.StatusNotFound {
+		t.Errorf("a decision that failed: %d", answer.StatusCode)
+	}
+	for _, said := range []string{"the list of the staff could not be read", "the page could not be made"} {
+		if !strings.Contains(written.String(), said) {
+			t.Errorf("not written: %q in %q", said, written.String())
+		}
+	}
+	// An answer that is none is said to be none.
+	written.Reset()
+	silent := Wall(Options{Under: "/admin", Allow: nobody, Missing: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})(site)
+	server = httptest.NewUnstartedServer(silent)
+	server.Config.ErrorLog = log.New(&written, "", 0)
+	server.Start()
+	if answer, err := http.Get(server.URL + "/admin/users"); err == nil {
+		answer.Body.Close()
+	}
+	server.Close()
+	if !strings.Contains(written.String(), "answered nothing") {
+		t.Errorf("not written: %q", written.String())
+	}
+	// With no server to ask, where Go writes what goes wrong.
+	written.Reset()
+	before := log.Writer()
+	log.SetOutput(&written)
+	defer log.SetOutput(before)
+	if asked(t, failing, "GET", "/admin/users").Code != http.StatusNotFound || !strings.Contains(written.String(), "the list of the staff could not be read") {
+		t.Errorf("not written: %q", written.String())
 	}
 }

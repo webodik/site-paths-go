@@ -33,11 +33,15 @@ type reading struct {
 // The reading is held to two lists that every implementation of it
 // shares, in testdata/vectors.
 func Plain(path string) string {
-	return read(path).plain
+	return read(path, true).plain
 }
 
-// read reads a path as it was asked for, escapes and all.
-func read(path string) reading {
+// read reads a path as it was asked for, escapes and all. A wall asks
+// only where a path stands and whether it is deeper than paths are
+// read: with `whole` false its segments are read no further than says
+// that. Where a path stands is written anew at each segment, so a path
+// of many segments read whole costs their number times its length.
+func read(path string, whole bool) reading {
 	// The path's bytes: an escape is the byte it names.
 	bytes := make([]byte, 0, len(path))
 	for at := 0; at < len(path); {
@@ -66,13 +70,16 @@ func read(path string) reading {
 	stood := make([]string, 0, min(strings.Count(merged, "/"), deepest)+1)
 	segments := 0
 	for rest := merged; rest != ""; {
-		var whole string
-		whole, rest, _ = strings.Cut(rest, "/")
-		piece, _, _ := strings.Cut(whole, ";")
+		var segment string
+		segment, rest, _ = strings.Cut(rest, "/")
+		piece, _, _ := strings.Cut(segment, ";")
 		if piece == "" {
 			continue
 		}
 		segments++
+		if !whole && segments > deepest {
+			break
+		}
 		if piece == "." || piece == ".." {
 			if piece == ".." {
 				place = place[:max(strings.LastIndexByte(place, '/'), 0)]

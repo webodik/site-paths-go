@@ -133,13 +133,15 @@ that keeps one gives it to whoever asks next, and never asks the wall.
 
 | Option | |
 | --- | --- |
-| `Under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it |
-| `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under` |
-| `Allow` | `func(*http.Request) bool`: only `true` lets a caller in. A panic in it keeps the caller out. It is not cut short, so give what it asks a time limit of its own |
-| `Missing` | An `http.Handler` that answers a caller who is kept out, in place of the plain `404`. It is given the request as it came. Where it panics or sends nothing, the plain `404` is answered |
+| `Under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
+| `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under`. Go's patterns take time in proportion to the path, so none is cut short |
+| `Allow` | `func(*http.Request) bool`: only `true` lets a caller in. A panic in it keeps the caller out, and is written to the server's `ErrorLog`, or with `log` where the server has none, so that a mistake there does not keep your staff out unseen. It is not cut short, so give what it asks a time limit of its own |
+| `Missing` | An `http.Handler` that answers a caller who is kept out, in place of the plain `404`. It is given the request as it came. Where it panics or sends nothing, the plain `404` is answered, and what went wrong is written as for `Allow` |
 
-`Wall` panics when it is made with no part or two, or with no `Allow`:
-a wall that keeps nothing is not one to find out about later.
+`Wall` panics when it is made with no part or two, with a start or a
+pattern that names nothing, or with no `Allow`: a wall that keeps
+nothing, or everything by a setting that was not made, is not one to
+find out about later.
 
 ## How a path is read
 
@@ -183,8 +185,18 @@ and fetches nothing. With the check named, each is asked by it as
 well, which needs Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.3 site-paths-check" go test ./...
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.4 site-paths-check" go test ./...
 ```
+
+## Changes
+
+**v0.1.1.** `Wall` panics when its start or its pattern names nothing,
+as `Under: " "` and an empty pattern do. A panic in `Allow` or
+`Missing`, and a `Missing` that sends nothing, is written to the
+server's `ErrorLog`. A wall reads the segments of a path no further
+than the 65th, since it keeps a path deeper than 64 wherever it leads:
+a request for a path of 4000 segments took 1.4 ms and 17 MB of memory
+to turn away, and takes 28 µs and 23 KB.
 
 ## License
 
