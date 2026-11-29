@@ -1,0 +1,36 @@
+name: Bug report
+description: The package does something other than what its README says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Two things before you write:
+
+        - **A way past the wall does not belong here.** Issues are public. If a request gets into a protected part, or an answer tells a real route from a made-up name, please [report it privately](https://github.com/webodik/site-paths-go/security/advisories/new).
+        - **Take secrets out of everything you paste:** cookies, tokens, `Authorization` headers, real host names and personal data.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The package's version, and the router and Go behind it with theirs.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The request exactly as sent and the answer you got, or what the check printed.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: The smallest example that shows it
+      description: The wall's options and one route are usually enough.
