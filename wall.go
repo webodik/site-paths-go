@@ -47,7 +47,7 @@ type Options struct {
 	Under string
 	// Match is a pattern for the paths that are kept, in place of
 	// Under, tried on every place a path stands at, in its plain form
-	// (see Plain).
+	// (see Plain) and in either case.
 	Match *regexp.Regexp
 	// Allow is the site's own decision: it answers true for a caller
 	// who is let in. A panic means that the caller is not, and is
@@ -88,9 +88,14 @@ func Wall(options Options) func(http.Handler) http.Handler {
 	if options.Allow == nil {
 		panic("sitepaths: a wall needs the site's own decision of who is let in")
 	}
-	kept := part{pattern: options.Match}
+	var kept part
 	if options.Under != "" {
 		kept = under(options.Under)
+	} else {
+		// A path is read in small letters, so a pattern is tried in
+		// either case: one with a capital would fit nothing as it is
+		// written, and its wall would keep nothing.
+		kept = part{pattern: regexp.MustCompile("(?i:" + options.Match.String() + ")")}
 	}
 	return func(site http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {

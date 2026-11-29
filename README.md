@@ -129,12 +129,72 @@ Your answers to the staff are yours to keep from caches, with
 `Cache-Control: private` or `no-store`. A cache in front of the site
 that keeps one gives it to whoever asks next, and never asks the wall.
 
+## A record that belongs to somebody
+
+A wall can stand before single records as it stands before a part: an
+order, an invoice, a file. It runs your application's own rule for who
+may read the record, before the record's route. A caller the rule
+turns away gets what your site answers for a record it does not have,
+so an order that is another's and a number no order has look the same.
+
+```go
+// Single orders, and not the list at /orders.
+single := regexp.MustCompile(`^/orders/[^/]+$`)
+order := regexp.MustCompile(`^/orders/(\d{1,18})$`)
+
+orders := sitepaths.Wall(sitepaths.Options{
+	Match: single,
+	Allow: func(r *http.Request) bool {
+		number := order.FindStringSubmatch(r.URL.Path)
+		return number != nil && mayReadOrder(r, number[1])
+	},
+})
+log.Fatal(http.ListenAndServe(":8080", orders(mux)))
+```
+
+`mayReadOrder` is the rule your application has for an order, asked
+here in one place before every route of one. The wall decides nothing
+of its own: a rule that is wrong is wrong here too.
+
+- **The pattern is for single records.** `Under: "/orders"` with this
+  rule would keep everybody from the list at `/orders` as well.
+- **The rule is asked of every spelling, and of what lies below a
+  record.** `/Orders/17`, `/orders//17` and `/orders/17/items` all
+  come to it. Have it say yes only to a path it reads as your route
+  will, as the second pattern does above: whatever else comes to it
+  is then kept from everybody, the order's owner too. A site with routes below a record, such as
+  `/orders/17/items`, has the rule read those as well.
+  The pattern takes a number of at most eighteen digits:
+  a longer one is one that a store refuses with an
+  error, at every request.
+- **Have the rule say no where there is no record, and where nobody
+  is signed in.** A rule that compares the owner of an order that is
+  not there with a caller who is not signed in compares nothing with
+  nothing, and says yes. The check finds it where the two answers
+  differ: a stranger is then answered by your route at a number no
+  order has, and by the wall at an order.
+- **It asks your store at every request for a record,** let in or not.
+  Ask for the record and its owner in one question, so that an order
+  that is another's and a number no order has go the same way through
+  the store. The check measures whether the time tells.
+- **Whoever is signed out is answered as for a record that is not
+  there,** and is not sent to sign in: an answer that says "sign in"
+  at an order's address says that the order is there.
+- **A number in a request's body is not in its path.** The wall reads
+  paths. Run the same rule where the body is read.
+- **A list is your code's.** What `/orders` shows to whom is not the
+  wall's to decide.
+
+The check holds a record against a number that no record has, which
+you name, and is told what the record says:
+[the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
+
 ## Options
 
 | Option | |
 | --- | --- |
 | `Under` | The start of the part, as a visitor asks for it: the path itself and everything below it, however a request spells it. `/` is the whole site |
-| `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under`. Go's patterns take time in proportion to the path, so none is cut short |
+| `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under`. It is tried in either case, as a path is read. Go's patterns take time in proportion to the path, so none is cut short |
 | `Allow` | `func(*http.Request) bool`: only `true` lets a caller in. A panic in it keeps the caller out, and is written to the server's `ErrorLog`, or with `log` where the server has none, so that a mistake there does not keep your staff out unseen. It is not cut short, so give what it asks a time limit of its own |
 | `Missing` | An `http.Handler` that answers a caller who is kept out, in place of the plain `404`. It is given the request as it came. Where it panics or sends nothing, the plain `404` is answered, and what went wrong is written as for `Allow` |
 
@@ -214,10 +274,17 @@ and fetches nothing. With the check named, each is asked by it as
 well, which needs Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" go test ./...
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" go test ./...
 ```
 
 ## Changes
+
+**v0.1.3.** A wall's pattern is tried in either case. A path is read in
+small letters, so a pattern with a capital letter in it fitted nothing,
+and its wall kept nothing: if a pattern of yours has one, update. A
+wall that names its part with `Under` was never so. The README says
+how a wall stands before single records, such as an order by its
+number, with your application's own rule for who may read one.
 
 **v0.1.2.** The wall takes a little less of a request: a path that is
 written as it reads is read where it is, with no copy made of it.

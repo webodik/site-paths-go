@@ -19,10 +19,16 @@ func onServeMux(walled bool) http.Handler {
 	mux.HandleFunc("GET /admin/export.csv", sitetest.StaffOnly)
 	mux.HandleFunc("GET /admin/{tenant}/users", sitetest.StaffOnly)
 	mux.HandleFunc("GET /admin/reports/{$}", sitetest.StaffOnly)
+	mux.HandleFunc("GET /orders", sitetest.OrdersList)
+	mux.HandleFunc("GET /orders/{number}", func(response http.ResponseWriter, request *http.Request) {
+		sitetest.OrderNumbered(response, request, request.PathValue("number"))
+	})
 	if !walled {
 		return mux
 	}
-	return sitepaths.Wall(sitepaths.Options{Under: "/admin", Allow: sitetest.IsStaff, Missing: http.NotFoundHandler()})(mux)
+	// Single orders, by the site's rule for whose an order is.
+	orders := sitepaths.Wall(sitepaths.Options{Match: sitetest.SingleOrders, Allow: sitetest.MayRead, Missing: http.NotFoundHandler()})
+	return orders(sitepaths.Wall(sitepaths.Options{Under: "/admin", Allow: sitetest.IsStaff, Missing: http.NotFoundHandler()})(mux))
 }
 
 func TestTheStandardLibrarysRouterBehindAWall(t *testing.T) {
@@ -31,4 +37,5 @@ func TestTheStandardLibrarysRouterBehindAWall(t *testing.T) {
 	// The router sends a path on to the one with a slash where that is
 	// a route.
 	sitetest.SendsOn(t, onServeMux, "/admin/reports", "/admin/reports/")
+	sitetest.BehavesAtAnOrder(t, onServeMux)
 }

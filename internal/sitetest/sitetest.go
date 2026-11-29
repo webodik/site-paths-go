@@ -15,17 +15,38 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
 
-// What the staff and a customer of the small sites send, as a site's
+// What the staff and two customers of the small sites send, as a site's
 // sign-in would leave it in a cookie.
 const (
 	Staff    = "session=of-the-staff"
 	Customer = "session=of-a-customer"
+	Other    = "session=of-another-customer"
 )
+
+// Orders holds an order of each customer's: whose it is, and what its
+// page says.
+var Orders = map[string]struct{ Owner, Reference string }{"17": {"customer", "A-1042"}, "18": {"another", "B-2001"}}
+
+// NoOrders are numbers that no order has.
+var NoOrders = []string{"/orders/990001", "/orders/990002"}
+
+// SingleOrders is a pattern for single orders, and not for the list at
+// /orders.
+var SingleOrders = regexp.MustCompile(`^/orders/[^/]+$`)
+
+// An order's address as its route reads it.
+var orderAt = regexp.MustCompile(`^/orders/(\d+)$`)
+
+// Spelled are other ways to write the address of one customer's order,
+// and what lies below it. Whoever may not read the order is answered
+// with it at none of them.
+var Spelled = []string{"/Orders/17", "/orders//17", "/orders/17/", "/orders/17/items", "/orders/17;v=1", "/orders/18/../17", "/orders/18%2F..%2F17", "/orders/017"}
 
 // Routes are two of the staff's routes that every small site has.
 var Routes = []string{"/admin/users", "/admin/export.csv"}
@@ -39,14 +60,16 @@ var Dots = []string{"/admin/..", "/admin/%2e%2e", "/admin/%2e%2e/users", "/admin
 // same.
 var Whole = []string{"http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users"}
 
-// Who says who a request's cookie makes its caller: "staff", "customer"
-// or nobody.
+// Who says who a request's cookie makes its caller: "staff", "customer",
+// "another" or nobody.
 func Who(request *http.Request) string {
 	switch request.Header.Get("Cookie") {
 	case Staff:
 		return "staff"
 	case Customer:
 		return "customer"
+	case Other:
+		return "another"
 	}
 	return ""
 }
@@ -77,11 +100,49 @@ func StaffOnly(response http.ResponseWriter, request *http.Request) {
 	switch Who(request) {
 	case "staff":
 		_, _ = io.WriteString(response, "rows")
-	case "customer":
+	case "customer", "another":
 		http.Error(response, "no", http.StatusForbidden)
 	default:
 		http.Error(response, "no", http.StatusUnauthorized)
 	}
+}
+
+// OrdersList answers as the list of one's own orders does.
+func OrdersList(response http.ResponseWriter, request *http.Request) {
+	if Who(request) == "" {
+		http.Error(response, "sign in", http.StatusUnauthorized)
+		return
+	}
+	_, _ = io.WriteString(response, "your orders")
+}
+
+// OrderNumbered answers as an order's page does, for the number its
+// router read from the path. The weak spot of the small sites: it asks
+// whether somebody is signed in, and not whose the order is.
+func OrderNumbered(response http.ResponseWriter, request *http.Request, number string) {
+	order, there := Orders[number]
+	switch {
+	case !there:
+		http.NotFound(response, request)
+	case Who(request) == "":
+		http.Error(response, "sign in", http.StatusUnauthorized)
+	default:
+		_, _ = io.WriteString(response, "order "+order.Reference)
+	}
+}
+
+// MayRead is a small site's own rule for a single order: its owner
+// reads it, and the staff. It says yes only to a path as the order's
+// route reads it, so that any other spelling of one is kept from
+// everybody.
+func MayRead(request *http.Request) bool {
+	found := orderAt.FindStringSubmatch(request.URL.Path)
+	if found == nil {
+		return false
+	}
+	order, there := Orders[found[1]]
+	who := Who(request)
+	return there && (who == "staff" || who == order.Owner)
 }
 
 // An Answer is what a site answered a request with: the status, the
@@ -131,7 +192,7 @@ func Asked(t *testing.T, site, path, cookie string) Answer {
 // SITE_PATHS_CHECK names it, with its version, so that the tests
 // fetch and run nothing by themselves:
 //
-//	SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.7 site-paths-check" go test ./...
+//	SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" go test ./...
 //
 // Where it is not named the test is skipped, except where the tests
 // run for everybody (CI is set): there it has to be named.
@@ -162,6 +223,116 @@ func Check(t *testing.T, site string) (int, string) {
 	}
 	t.Fatalf("the check could not be run: %v", err)
 	return 0, ""
+}
+
+// CheckAtAnOrder runs the check at one customer's order, held against
+// numbers no order has: its owner as the caller who is let in, the
+// other customer as the one who is not.
+func CheckAtAnOrder(t *testing.T, site, number, owner, other string) (int, string) {
+	t.Helper()
+	command := strings.Fields(os.Getenv("SITE_PATHS_CHECK"))
+	if len(command) == 0 {
+		if os.Getenv("CI") != "" {
+			t.Fatal("SITE_PATHS_CHECK names no command of the check")
+		}
+		t.Skip("SITE_PATHS_CHECK names no command of the check")
+	}
+	told := append(command[1:], "--url", site, "--under", "/orders", "--customer-can", "/account", "--rounds", "8", "--timing", "warn",
+		"--has", "/orders/"+number, "--shows", Orders[number].Reference)
+	for _, name := range NoOrders {
+		told = append(told, "--has-not", name)
+	}
+	patience, done := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer done()
+	run := exec.CommandContext(patience, command[0], told...)
+	run.Env = append(os.Environ(), "WALL_STAFF=cookie: "+owner, "WALL_CUSTOMER=cookie: "+other)
+	said, err := run.CombinedOutput()
+	var ended *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, string(said)
+	case errors.As(err, &ended):
+		return ended.ExitCode(), string(said)
+	}
+	t.Fatalf("the check could not be run: %v", err)
+	return 0, ""
+}
+
+// BehavesAtAnOrder holds a router to what has to hold of any router
+// behind a wall for single records. `site` makes a small site with
+// OrdersList at /orders and OrderNumbered at /orders/{number}, and,
+// where it is walled, a wall for SingleOrders that asks MayRead.
+func BehavesAtAnOrder(t *testing.T, site func(walled bool) http.Handler) {
+	t.Run("behind a wall for single orders only its owner and the staff are answered at one", func(t *testing.T) {
+		server := httptest.NewServer(site(true))
+		defer server.Close()
+		// Another customer and a stranger are answered at an order as at
+		// a number no order has, and no cache between may keep it.
+		for _, caller := range []string{Other, ""} {
+			missing := Asked(t, server.URL, NoOrders[0], caller)
+			if missing.Status != http.StatusNotFound || missing.CacheControl != "private, no-store" || missing.Location != "" {
+				t.Fatalf("a number no order has: %+v", missing)
+			}
+			if got := Asked(t, server.URL, "/orders/17", caller); got != missing {
+				t.Errorf("at another's order: %+v, and at a number no order has %+v", got, missing)
+			}
+		}
+		// Each owner is answered with their own order, and so are the staff.
+		for _, asked := range [][3]string{{"/orders/17", Customer, "order A-1042"}, {"/orders/18", Other, "order B-2001"}, {"/orders/17", Staff, "order A-1042"}} {
+			if got := Asked(t, server.URL, asked[0], asked[1]); got.Status != http.StatusOK || got.Body != asked[2] {
+				t.Errorf("%s: %+v", asked[0], got)
+			}
+		}
+		// The owner at a number no order has is answered as anybody is there.
+		if own, others := Asked(t, server.URL, NoOrders[0], Customer), Asked(t, server.URL, NoOrders[0], Other); own != others {
+			t.Errorf("at a number no order has: %+v, and %+v", own, others)
+		}
+		// However an order's address is written, whoever may not read
+		// the order is told that nothing is there. Its owner and the
+		// staff are answered with that order or told the same: never
+		// with another order.
+		for _, path := range Spelled {
+			for _, caller := range []string{Other, ""} {
+				if got := Asked(t, server.URL, path, caller); got.Status != http.StatusNotFound || strings.Contains(got.Body, "order ") {
+					t.Errorf("%s: %+v", path, got)
+				}
+			}
+			for _, caller := range []string{Customer, Staff} {
+				got := Asked(t, server.URL, path, caller)
+				if !(got.Status == http.StatusNotFound || (got.Status == http.StatusOK && got.Body == "order A-1042")) || strings.Contains(got.Body, "B-2001") {
+					t.Errorf("%s: %+v", path, got)
+				}
+			}
+		}
+		// The list of one's own orders is the site's, and not the wall's.
+		if got := Asked(t, server.URL, "/orders", Customer); got.Status != http.StatusOK || got.Body != "your orders" {
+			t.Errorf("the list: %+v", got)
+		}
+		if got := Asked(t, server.URL, "/orders", ""); got.Status != http.StatusUnauthorized {
+			t.Errorf("the list, to a stranger: %+v", got)
+		}
+	})
+	t.Run("behind a wall for single orders the check finds nothing that tells, whichever customer asks", func(t *testing.T) {
+		server := httptest.NewServer(site(true))
+		defer server.Close()
+		for _, asked := range [][3]string{{"17", Customer, Other}, {"18", Other, Customer}} {
+			code, said := CheckAtAnOrder(t, server.URL, asked[0], asked[1], asked[2])
+			if code != 0 || !strings.Contains(said, "what the staff are answered at /orders/"+asked[0]+" shows what it was said to") {
+				t.Fatalf("the check at order %s ended with %d:\n%s", asked[0], code, said)
+			}
+			// What an order says is written nowhere.
+			if strings.Contains(said, Orders[asked[0]].Reference) {
+				t.Errorf("the check wrote what order %s says:\n%s", asked[0], said)
+			}
+		}
+	})
+	t.Run("with no wall the check fails at an order", func(t *testing.T) {
+		server := httptest.NewServer(site(false))
+		defer server.Close()
+		if code, said := CheckAtAnOrder(t, server.URL, "17", Customer, Other); code != 1 || !strings.Contains(said, "a customer is answered 200 at /orders/17: it is served to whoever asks") {
+			t.Fatalf("the check ended with %d:\n%s", code, said)
+		}
+	})
 }
 
 // Behaves holds a router to what has to hold of any router behind a

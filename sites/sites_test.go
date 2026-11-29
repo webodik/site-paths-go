@@ -18,6 +18,9 @@ import (
 
 var wall = sitepaths.Wall(sitepaths.Options{Under: "/admin", Allow: sitetest.IsStaff})
 
+// Single orders, by the site's rule for whose an order is.
+var orders = sitepaths.Wall(sitepaths.Options{Match: sitetest.SingleOrders, Allow: sitetest.MayRead})
+
 // The page of the small site on chi for a path it does not have. It
 // says of caches what a wall says.
 func nothingHere(response http.ResponseWriter, _ *http.Request) {
@@ -36,12 +39,17 @@ func onChi(walled bool) http.Handler {
 	router.Use(middleware.CleanPath, middleware.StripSlashes)
 	if walled {
 		router.Use(sitepaths.Wall(sitepaths.Options{Under: "/admin", Allow: sitetest.IsStaff, Missing: router.NotFoundHandler()}))
+		router.Use(sitepaths.Wall(sitepaths.Options{Match: sitetest.SingleOrders, Allow: sitetest.MayRead, Missing: router.NotFoundHandler()}))
 	}
 	router.Get("/", sitetest.Page)
 	router.Get("/account", sitetest.Account)
 	router.Get("/admin/users", sitetest.StaffOnly)
 	router.Get("/admin/export.csv", sitetest.StaffOnly)
 	router.Get("/admin/{tenant}/users", sitetest.StaffOnly)
+	router.Get("/orders", sitetest.OrdersList)
+	router.Get("/orders/{number}", func(response http.ResponseWriter, request *http.Request) {
+		sitetest.OrderNumbered(response, request, chi.URLParam(request, "number"))
+	})
 	return router
 }
 
@@ -55,10 +63,14 @@ func onGin(walled bool) http.Handler {
 	engine.GET("/admin/users", gin.WrapF(sitetest.StaffOnly))
 	engine.GET("/admin/export.csv", gin.WrapF(sitetest.StaffOnly))
 	engine.GET("/admin/:tenant/users", gin.WrapF(sitetest.StaffOnly))
+	engine.GET("/orders", gin.WrapF(sitetest.OrdersList))
+	engine.GET("/orders/:number", func(asked *gin.Context) {
+		sitetest.OrderNumbered(asked.Writer, asked.Request, asked.Param("number"))
+	})
 	if !walled {
 		return engine
 	}
-	return wall(engine)
+	return orders(wall(engine))
 }
 
 // On Echo the wall is around the whole of it as well.
@@ -69,10 +81,15 @@ func onEcho(walled bool) http.Handler {
 	site.GET("/admin/users", echo.WrapHandler(http.HandlerFunc(sitetest.StaffOnly)))
 	site.GET("/admin/export.csv", echo.WrapHandler(http.HandlerFunc(sitetest.StaffOnly)))
 	site.GET("/admin/:tenant/users", echo.WrapHandler(http.HandlerFunc(sitetest.StaffOnly)))
+	site.GET("/orders", echo.WrapHandler(http.HandlerFunc(sitetest.OrdersList)))
+	site.GET("/orders/:number", func(asked *echo.Context) error {
+		sitetest.OrderNumbered(asked.Response(), asked.Request(), asked.Param("number"))
+		return nil
+	})
 	if !walled {
 		return site
 	}
-	return wall(site)
+	return orders(wall(site))
 }
 
 func TestChiBehindAWall(t *testing.T) {
@@ -82,6 +99,7 @@ func TestChiBehindAWall(t *testing.T) {
 	if inside, outside := sitetest.AnswersAsItsOwn(t, onChi); inside != outside {
 		t.Errorf("a missing path in the part: %+v, and outside it %+v", inside, outside)
 	}
+	sitetest.BehavesAtAnOrder(t, onChi)
 }
 
 func TestGinBehindAWall(t *testing.T) {
@@ -89,8 +107,10 @@ func TestGinBehindAWall(t *testing.T) {
 	// Gin sends a path with a slash too many on to the route without
 	// it, before any middleware of the engine's is run.
 	sitetest.SendsOn(t, onGin, "/admin/users/", "/admin/users")
+	sitetest.BehavesAtAnOrder(t, onGin)
 }
 
 func TestEchoBehindAWall(t *testing.T) {
 	sitetest.Behaves(t, onEcho)
+	sitetest.BehavesAtAnOrder(t, onEcho)
 }

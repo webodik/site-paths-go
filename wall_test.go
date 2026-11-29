@@ -174,6 +174,25 @@ func TestAWallKeepsOnePartAndNeedsADecision(t *testing.T) {
 	}
 }
 
+func TestAPatternWithACapitalLetterKeepsWhatItNames(t *testing.T) {
+	// A path is read in small letters, so a pattern is tried in either
+	// case: one with a capital would fit nothing as it is written, and
+	// its wall would keep nothing.
+	for _, tried := range [][2]string{
+		{`^/Orders/[^/]+$`, "/Orders/17"},
+		{`^/Orders/[^/]+$`, "/orders/17"},
+		{`^/invoices/INV-[A-Z]{2}\d+$`, "/invoices/INV-AB12"},
+	} {
+		wall := Wall(Options{Match: regexp.MustCompile(tried[0]), Allow: nobody})(site)
+		if answer := asked(t, wall, "GET", tried[1]); answer.Code != http.StatusNotFound || answer.Body.String() != nothingThere {
+			t.Errorf("%s at %s: %d", tried[0], tried[1], answer.Code)
+		}
+		if answer := asked(t, wall, "GET", "/about"); answer.Body.String() == nothingThere {
+			t.Errorf("%s keeps a path it does not name", tried[0])
+		}
+	}
+}
+
 func TestWhatACallerWhoIsKeptOutGetsIsA404ThatNoCacheMayKeepHoweverItIsMade(t *testing.T) {
 	quietly(t)
 	public := func(response http.ResponseWriter) { response.Header().Set("Cache-Control", "public, max-age=60") }
