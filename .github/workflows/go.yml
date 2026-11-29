@@ -18,7 +18,7 @@ env:
   # The check is the command of the package site-paths at npm, which
   # Node.js runs. The tests run it only where it is named, with its
   # version.
-  SITE_PATHS_CHECK: npx --yes --package site-paths@0.1.9 site-paths-check
+  SITE_PATHS_CHECK: npx --yes --package site-paths@0.1.10 site-paths-check
 
 jobs:
   test:

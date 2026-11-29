@@ -174,9 +174,35 @@ of its own: a rule that is wrong is wrong here too.
   differ: a stranger is then answered by your route at a number no
   order has, and by the wall at an order.
 - **It asks your store at every request for a record,** let in or not.
-  Ask for the record and its owner in one question, so that an order
+  Ask whether this caller has a record of that number, in one question
+  over an index of both, and not whose the record is: then an order
   that is another's and a number no order has go the same way through
-  the store. The check measures whether the time tells.
+  the store. Asked whose it is, PostgreSQL answered another's order
+  three millionths of a second later, which showed in forty thousand
+  answers of each; asked the first way, nothing showed
+  ([measured](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md#a-record-that-belongs-to-somebody)).
+  The check sees a fifth of a millisecond.
+- **A rule that fails is a no, unless you say otherwise.** `Allow`
+  answers yes or no, so a rule that cannot ask its store says no, and
+  an owner is answered as for a record that is not there while the
+  store is down. `Decide`, in its place, may give an error, which says
+  that it could not be made, and `Undecided` is your answer for that,
+  a page that says to try again:
+
+  ```go
+  Decide:    func(request *http.Request) (bool, error) { return mayReadOrder(request) },
+  Undecided: http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+  	http.Error(response, "Try again in a moment", http.StatusServiceUnavailable)
+  }),
+  ```
+
+  It tells nothing of which records there are only where the rule
+  fails alike for a record that is there and one that is not, as a
+  rule does that asks the store one thing by the caller and the
+  number. A rule that fails for some records and not for others says
+  by that answer which they are. And where such a wall stands inside
+  a part that another wall keeps, have the part's wall asked first, so
+  that a stranger is kept out of the part before this rule is asked.
 - **Whoever is signed out is answered as for a record that is not
   there,** and is not sent to sign in: an answer that says "sign in"
   at an order's address says that the order is there.
@@ -189,6 +215,13 @@ The check holds a record against a number that no record has, which
 you name, and is told what the record says:
 [the check, for a record](https://github.com/webodik/toller-web/tree/main/js#the-check).
 
+**What else a route for everybody gives away** is asked by the same
+check, of a site in any language: a form that says who has an account,
+the staff's password being taken where everybody signs in, and text
+that is answered with a fault. What mends each, a field the form does
+not declare, and what a public route's connection may read, are in
+[What a route for everybody gives away](https://github.com/webodik/toller-web/blob/main/docs/public-routes.md).
+
 ## Options
 
 | Option | |
@@ -197,6 +230,8 @@ you name, and is told what the record says:
 | `Match` | A `*regexp.Regexp` for the paths that are kept, in place of `Under`. It is tried in either case, as a path is read. Go's patterns take time in proportion to the path, so none is cut short |
 | `Allow` | `func(*http.Request) bool`: only `true` lets a caller in. A panic in it keeps the caller out, and is written to the server's `ErrorLog`, or with `log` where the server has none, so that a mistake there does not keep your staff out unseen. It is not cut short, so give what it asks a time limit of its own |
 | `Missing` | An `http.Handler` that answers a caller who is kept out, in place of the plain `404`. It is given the request as it came. Where it panics or sends nothing, the plain `404` is answered, and what went wrong is written as for `Allow` |
+| `Decide` | `func(*http.Request) (bool, error)`, in place of `Allow`, for a decision that may fail: an error says that it could not be made, and is written as a panic in `Allow` is. A wall has one of the two |
+| `Undecided` | For a wall with `Match`: an `http.Handler` that answers where the decision could not be had, since `Decide` gave an error or the decision panicked, as a page that says to try again (`503`). Left out, such a caller is kept out as any other. Under a part `Wall` panics: there it would say that the part is kept. Where it panics or sends nothing, the caller is kept out. Whatever answers, no cache may keep it |
 
 `Wall` panics when it is made with no part or two, with a start or a
 pattern that names nothing, or with no `Allow`: a wall that keeps
@@ -274,10 +309,19 @@ and fetches nothing. With the check named, each is asked by it as
 well, which needs Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.9 site-paths-check" go test ./...
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.10 site-paths-check" go test ./...
 ```
 
 ## Changes
+
+**v0.1.4.** A wall with a pattern may be given an answer for a
+decision that could not be had (`Undecided`), and a decision may say
+that it could not be made (`Decide`, which gives an error): the answer
+is given in place of the one that nothing is there, so that the owner
+of a record is not told that it is gone while the store is down. It is
+kept by no cache. With `Allow` and no `Undecided`, a wall does as it
+did. The README says how a rule for a record asks its store, and where
+to read what else a route for everybody gives away.
 
 **v0.1.3.** A wall's pattern is tried in either case. A path is read in
 small letters, so a pattern with a capital letter in it fitted nothing,

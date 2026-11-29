@@ -284,3 +284,77 @@ func TestWhatGoesWrongInTheOwnersCodeKeepsTheCallerOutAndIsWrittenWhereTheServer
 		t.Errorf("not written: %q", written.String())
 	}
 }
+
+func TestWhereTheDecisionCouldNotBeHadAWallWithAPatternGivesItsOwnersOwnAnswerForThat(t *testing.T) {
+	var written strings.Builder
+	before := log.Writer()
+	log.SetOutput(&written)
+	defer log.SetOutput(before)
+	single := regexp.MustCompile(`^/orders/[^/]+$`)
+	tryAgain := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("Cache-Control", "public, max-age=60")
+		response.Header().Set("Retry-After", "5")
+		response.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(response, "try again in a moment")
+	})
+	down := func(*http.Request) (bool, error) { return false, io.ErrUnexpectedEOF }
+	// A decision that says it could not be made, and one that fails.
+	for name, options := range map[string]Options{
+		"an error": {Match: single, Decide: down, Undecided: tryAgain},
+		"a panic":  {Match: single, Allow: func(*http.Request) bool { panic("the store is down") }, Undecided: tryAgain},
+	} {
+		answer := asked(t, Wall(options)(site), "GET", "/orders/17")
+		got := []string{answer.Result().Status, answer.Body.String(), answer.Header().Get("Cache-Control"), answer.Header().Get("Retry-After")}
+		if strings.Join(got, "|") != "503 Service Unavailable|try again in a moment|private, no-store|5" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	for _, said := range []string{"unexpected EOF", "the store is down"} {
+		if !strings.Contains(written.String(), said) {
+			t.Errorf("not written: %q in %q", said, written.String())
+		}
+	}
+	// One that was made: yes, and no, which is as for an order that is
+	// not there.
+	owner := func(request *http.Request) (bool, error) {
+		return request.Header.Get("X-Signed-In-As") == "its owner", nil
+	}
+	decided := Wall(Options{Match: single, Decide: owner, Undecided: tryAgain})(site)
+	if got := asked(t, decided, "GET", "/orders/17", "X-Signed-In-As", "its owner").Body.String(); got != "site /orders/17" {
+		t.Errorf("let in: %q", got)
+	}
+	if got := asked(t, decided, "GET", "/orders/17").Code; got != http.StatusNotFound {
+		t.Errorf("not let in: %d", got)
+	}
+	// With no answer for it, a decision that could not be made keeps
+	// the caller out, as ever.
+	if got := asked(t, Wall(Options{Match: single, Decide: down})(site), "GET", "/orders/17").Code; got != http.StatusNotFound {
+		t.Errorf("with no answer for it: %d", got)
+	}
+	// Where that answer fails or is none, the caller is kept out.
+	for name, broken := range map[string]http.Handler{
+		"fails":   http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("no page for it") }),
+		"nothing": http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	} {
+		answer := asked(t, Wall(Options{Match: single, Decide: down, Undecided: broken})(site), "GET", "/orders/17")
+		if answer.Code != http.StatusNotFound || answer.Header().Get("Cache-Control") != "private, no-store" || answer.Body.String() != "Not Found\n" {
+			t.Errorf("an answer that %s: %d %q %q", name, answer.Code, answer.Header().Get("Cache-Control"), answer.Body.String())
+		}
+	}
+	// It is for a wall with a pattern: under a part it would say that
+	// the part is kept. And a wall has one decision.
+	for name, options := range map[string]Options{
+		"under a part":  {Under: "/admin", Allow: nobody, Undecided: tryAgain},
+		"two decisions": {Match: single, Allow: nobody, Decide: down},
+		"no decision":   {Match: single},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: a wall was made", name)
+				}
+			}()
+			Wall(options)
+		}()
+	}
+}

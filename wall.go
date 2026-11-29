@@ -54,12 +54,29 @@ type Options struct {
 	// written where the server writes what goes wrong. It is not cut
 	// short: give what it asks a time of its own to answer in.
 	Allow func(*http.Request) bool
+	// Decide is the same decision, in Allow's place, where it may fail:
+	// an error says that it could not be made, as where the store that
+	// knows whose a record is did not answer. The error is written
+	// where the server writes what goes wrong. A wall has one of the
+	// two.
+	Decide func(*http.Request) (bool, error)
 	// Missing answers a caller who is kept out, in place of the wall's
 	// own bare 404: the site's page for a path it does not have. It is
 	// given the request as it came, and is not the site's router: a
 	// request that is kept out is never passed on to the site. Where it
 	// fails or answers nothing, the bare 404 is answered.
 	Missing http.Handler
+	// Undecided is for a wall with a pattern: it answers where the
+	// decision could not be had, since Decide gave an error or the
+	// decision panicked, as a page that says to try again. Left out,
+	// such a caller is kept out as one who was not let in, and the
+	// owner of a record is answered that it is not there. It tells
+	// nothing of what is there only where the decision fails alike for
+	// what is there and what is not. Under a part it would say that the
+	// part is kept, and is not taken. Where it fails or answers
+	// nothing, the caller is kept out. Whatever answers, the answer
+	// says that no cache may keep it.
+	Undecided http.Handler
 }
 
 // The answer for a caller who is kept out says that no cache between
@@ -85,8 +102,11 @@ func Wall(options Options) func(http.Handler) http.Handler {
 	if options.Match != nil && strings.TrimSpace(options.Match.String()) == "" {
 		panic("sitepaths: the pattern of a wall names nothing: the whole of a site is under `/`")
 	}
-	if options.Allow == nil {
-		panic("sitepaths: a wall needs the site's own decision of who is let in")
+	if (options.Allow == nil) == (options.Decide == nil) {
+		panic("sitepaths: a wall needs the site's own decision of who is let in, and one of them")
+	}
+	if options.Undecided != nil && options.Match == nil {
+		panic("sitepaths: an answer for a decision that could not be had is for a wall with a pattern: under a part it would say that the part is kept")
 	}
 	var kept part
 	if options.Under != "" {
@@ -99,11 +119,24 @@ func Wall(options Options) func(http.Handler) http.Handler {
 	}
 	return func(site http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-			if kept.asked(request) && !allows(options.Allow, request) {
-				refuse(options.Missing, response, request)
+			if !kept.asked(request) {
+				site.ServeHTTP(response, request)
 				return
 			}
-			site.ServeHTTP(response, request)
+			switch decided(options, request) {
+			case letIn:
+				site.ServeHTTP(response, request)
+			case undecided:
+				// A decision that could not be had is answered by the
+				// owner's own answer for that, where there is one and
+				// it answers.
+				if options.Undecided != nil && answered(options.Undecided, "what answers where a decision could not be had", response, request) {
+					return
+				}
+				refuse(options.Missing, response, request)
+			default:
+				refuse(options.Missing, response, request)
+			}
 		})
 	}
 }
@@ -176,17 +209,44 @@ func sent(request *http.Request) (string, bool) {
 	return "/" + rest, true
 }
 
-// allows asks the site's own decision. Whatever goes wrong in it, the
-// caller is not let in, and what went wrong is reported.
-func allows(allow func(*http.Request) bool, request *http.Request) (let bool) {
+// decided asks the site's own decision. Whatever goes wrong in it, the
+// caller is not let in, and what went wrong is said where the server
+// says such things: a mistake in a decision keeps everybody out, the
+// staff among them, and is not to do so unseen. A decision that gave an
+// error or panicked could not be had, which is another thing than no.
+func decided(options Options, request *http.Request) (decision decision) {
 	defer func() {
 		if failed := recover(); failed != nil {
 			report(request, failed)
-			let = false
+			decision = undecided
 		}
 	}()
-	return allow(request)
+	let := false
+	if options.Decide != nil {
+		var failed error
+		if let, failed = options.Decide(request); failed != nil {
+			report(request, failed)
+			return undecided
+		}
+	} else {
+		let = options.Allow(request)
+	}
+	if let {
+		return letIn
+	}
+	return keptOut
 }
+
+// decision is what the site's own decision came to for one request.
+type decision int
+
+const (
+	keptOut decision = iota
+	letIn
+	// undecided: the decision could not be had, since it gave an error
+	// or panicked.
+	undecided
+)
 
 // report writes what went wrong in the owner's code where the server
 // writes what goes wrong, as it does for a handler that fails, so that a
@@ -204,27 +264,37 @@ func report(request *http.Request, failed any) {
 // does, where one is given and it answers, and with a bare 404
 // otherwise. The request goes to that handler and nowhere else.
 func refuse(missing http.Handler, response http.ResponseWriter, request *http.Request) {
+	if missing != nil && answered(missing, "what answers a caller who is kept out", response, request) {
+		return
+	}
 	kept := &uncached{ResponseWriter: response}
 	header := response.Header()
-	if missing != nil {
-		before := header.Clone()
-		failed := try(missing, kept, request)
-		if kept.answered {
-			return
-		}
-		if !failed {
-			report(request, "what answers a caller who is kept out answered nothing")
-		}
-		// What it said of an answer that it did not send is taken back.
-		clear(header)
-		maps.Copy(header, before)
-	}
 	header.Set("Content-Type", "text/plain; charset=utf-8")
 	header.Set("Content-Length", strconv.Itoa(len(nothingThere)))
 	kept.WriteHeader(http.StatusNotFound)
 	if request.Method != http.MethodHead {
 		_, _ = kept.Write([]byte(nothingThere))
 	}
+}
+
+// answered has a handler of the owner's answer, kept by no cache, and
+// says whether it did. What fails is reported, and so is what answers
+// nothing; what it said of an answer that it did not send is taken
+// back.
+func answered(own http.Handler, what string, response http.ResponseWriter, request *http.Request) bool {
+	kept := &uncached{ResponseWriter: response}
+	header := response.Header()
+	before := header.Clone()
+	failed := try(own, kept, request)
+	if kept.answered {
+		return true
+	}
+	if !failed {
+		report(request, what+" answered nothing")
+	}
+	clear(header)
+	maps.Copy(header, before)
+	return false
 }
 
 // try has the site's own handler answer, and says whether it failed.
