@@ -192,7 +192,7 @@ func Asked(t *testing.T, site, path, cookie string) Answer {
 // SITE_PATHS_CHECK names it, with its version, so that the tests
 // fetch and run nothing by themselves:
 //
-//	SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.10 site-paths-check" go test ./...
+//	SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.11 site-paths-check" go test ./...
 //
 // Where it is not named the test is skipped, except where the tests
 // run for everybody (CI is set): there it has to be named.
