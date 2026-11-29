@@ -354,7 +354,7 @@ The first needs nothing but Go and fetches nothing. The module in
 the check only where you name it, which needs Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.11 site-paths-check" go test ./...
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.12 site-paths-check" go test ./...
 ```
 
 ## Other languages

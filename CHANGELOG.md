@@ -1,5 +1,10 @@
 # Changes
 
+**v0.1.5.** The README is rewritten: why the package exists, what our
+lab measured, and a shorter way from install to a working wall. It now
+says exactly when `Wall` panics, and its `Decide` example is
+corrected. No code changed.
+
 **v0.1.4.** A wall with a pattern may be given an answer for a
 decision that could not be had (`Undecided`), and a decision may say
 that it could not be made (`Decide`, which gives an error): the answer
