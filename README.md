@@ -214,7 +214,7 @@ and fetches nothing. With the check named, each is asked by it as
 well, which needs Node.js:
 
 ```sh
-SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.4 site-paths-check" go test ./...
+SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.6 site-paths-check" go test ./...
 ```
 
 ## Changes
