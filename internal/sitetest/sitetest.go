@@ -34,6 +34,11 @@ var Routes = []string{"/admin/users", "/admin/export.csv"}
 // browser would not write them.
 var Dots = []string{"/admin/..", "/admin/%2e%2e", "/admin/%2e%2e/users", "/admin/.%2E/users", "/admin/..;/users", "/x/../admin/%2e%2e/users"}
 
+// Whole are the staff's routes asked with the whole address, as a
+// proxy is asked: a server finds the route by the path in it all the
+// same.
+var Whole = []string{"http://shop.internal/admin/users", "http://shop.internal/admin/%2e%2e/users"}
+
 // Who says who a request's cookie makes its caller: "staff", "customer"
 // or nobody.
 func Who(request *http.Request) string {
@@ -175,7 +180,7 @@ func Behaves(t *testing.T, site func(walled bool) http.Handler) {
 		if missing.Status != http.StatusNotFound || missing.CacheControl != "private, no-store" || missing.Location != "" {
 			t.Fatalf("a name that is not there: %+v", missing)
 		}
-		for _, path := range append([]string{"/admin/users", "/admin/x/users"}, Dots...) {
+		for _, path := range append(append([]string{"/admin/users", "/admin/x/users"}, Dots...), Whole...) {
 			if got := Asked(t, server.URL, path, ""); got != missing {
 				t.Errorf("%s: %+v, and a name that is not there %+v", path, got, missing)
 			}

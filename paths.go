@@ -42,27 +42,10 @@ func Plain(path string) string {
 // that. Where a path stands is written anew at each segment, so a path
 // of many segments read whole costs their number times its length.
 func read(path string, whole bool) reading {
-	// The path's bytes: an escape is the byte it names.
-	bytes := make([]byte, 0, len(path))
-	for at := 0; at < len(path); {
-		if path[at] == '%' && at+2 < len(path) && isHex(path[at+1]) && isHex(path[at+2]) {
-			bytes = append(bytes, unhex(path[at+1])<<4|unhex(path[at+2]))
-			at += 3
-		} else {
-			bytes = append(bytes, path[at])
-			at++
-		}
+	merged := path
+	if !readsAsWritten(path) {
+		merged = respelled(path)
 	}
-	bytes = lettered(bytes)
-	for at, letter := range bytes {
-		switch {
-		case letter == '\\':
-			bytes[at] = '/'
-		case letter >= 'A' && letter <= 'Z':
-			bytes[at] = letter + ('a' - 'A')
-		}
-	}
-	merged := string(bytes)
 	endsInSlash := strings.HasSuffix(merged, "/")
 	slash := endsInSlash
 	// Where the path stands so far.
@@ -104,6 +87,45 @@ func read(path string, whole bool) reading {
 		stood = append(stood, plain)
 	}
 	return reading{plain: plain, stood: stood, deep: segments > deepest}
+}
+
+// readsAsWritten says whether a path has no escape, no backslash, none
+// of the letters A to Z and no byte beyond ASCII. Most paths have none,
+// and are read as they are, with no copy made of them.
+func readsAsWritten(path string) bool {
+	for at := 0; at < len(path); at++ {
+		letter := path[at]
+		if letter == '%' || letter == '\\' || letter >= utf8.RuneSelf || letter >= 'A' && letter <= 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// respelled is a path with its escapes read, each as the byte it names,
+// its bytes read as letters, a backslash as a slash, and the letters A
+// to Z made small.
+func respelled(path string) string {
+	bytes := make([]byte, 0, len(path))
+	for at := 0; at < len(path); {
+		if path[at] == '%' && at+2 < len(path) && isHex(path[at+1]) && isHex(path[at+2]) {
+			bytes = append(bytes, unhex(path[at+1])<<4|unhex(path[at+2]))
+			at += 3
+		} else {
+			bytes = append(bytes, path[at])
+			at++
+		}
+	}
+	bytes = lettered(bytes)
+	for at, letter := range bytes {
+		switch {
+		case letter == '\\':
+			bytes[at] = '/'
+		case letter >= 'A' && letter <= 'Z':
+			bytes[at] = letter + ('a' - 'A')
+		}
+	}
+	return string(bytes)
 }
 
 func isHex(letter byte) bool {

@@ -90,7 +90,7 @@ func Wall(options Options) func(http.Handler) http.Handler {
 	}
 	kept := part{pattern: options.Match}
 	if options.Under != "" {
-		kept.base = strings.TrimSuffix(Plain(options.Under), "/")
+		kept = under(options.Under)
 	}
 	return func(site http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -103,17 +103,26 @@ func Wall(options Options) func(http.Handler) http.Handler {
 	}
 }
 
-// A part is the part of a site that a wall keeps.
+// A part is the part of a site that a wall keeps: what is under a
+// path, or what fits a pattern.
 type part struct {
-	base    string
-	pattern *regexp.Regexp
+	// The plain form of the start, without the slash it may end with,
+	// and with it.
+	base, below string
+	pattern     *regexp.Regexp
+}
+
+// under is the part under a start, however the start is spelled.
+func under(start string) part {
+	base := strings.TrimSuffix(Plain(start), "/")
+	return part{base: base, below: base + "/"}
 }
 
 func (kept part) holds(place string) bool {
 	if kept.pattern != nil {
 		return kept.pattern.MatchString(place)
 	}
-	return place == kept.base || strings.HasPrefix(place, kept.base+"/")
+	return place == kept.base || strings.HasPrefix(place, kept.below)
 }
 
 // covers says whether a path that was read is in the part: it stands

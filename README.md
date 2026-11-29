@@ -167,6 +167,34 @@ itself. If yours serves a description of its API, leave the part's
 routes out of it: the check reads `/openapi.json`, `/swagger.json` and
 `/v3/api-docs` for them.
 
+## What it costs
+
+The wall reads the path of every request, and for a request outside
+its part that is all it does. Measured with Go 1.25 on an Apple M4
+Max, in millionths of a second, with a site behind that does nothing,
+so that the time is the wall's own:
+
+| A request | Takes |
+| --- | --- |
+| outside the part | 0.12 µs |
+| in the part, from a caller who is let in | 0.12 µs |
+| in the part, from a caller who is kept out | 0.22 µs |
+| with a path of 8 KB of escapes | 24 µs |
+| with a path of 64 long segments | 10 µs |
+
+The last two are the addresses that cost a wall the most. It reads no
+path further than 64 segments, so a longer one costs no more.
+
+To measure it on your machine, in a copy of this repository:
+
+```sh
+(cd bench && go run .)
+```
+
+Every commit is measured against the last release, both on the same
+machine in the same run, and one that is slower fails, so that none
+such is tagged (`bench/compare.js`).
+
 ## The other walls, and being told
 
 The walls for JavaScript, Python, Ruby and Rust, and the check, are in
@@ -190,6 +218,10 @@ SITE_PATHS_CHECK="npx --yes --package site-paths@0.1.4 site-paths-check" go test
 ```
 
 ## Changes
+
+**v0.1.2.** The wall takes a little less of a request: a path that is
+written as it reads is read where it is, with no copy made of it.
+Nothing that the wall keeps or answers has changed.
 
 **v0.1.1.** `Wall` panics when its start or its pattern names nothing,
 as `Under: " "` and an empty pattern do. A panic in `Allow` or

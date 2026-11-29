@@ -55,7 +55,7 @@ func TestAWallKeepsEveryPathInTheListAndLeavesTheRest(t *testing.T) {
 	var listed wallList
 	vectors(t, "wall.json", &listed)
 	for _, one := range listed.Parts {
-		kept := part{base: strings.TrimSuffix(Plain(one.Under), "/")}
+		kept := under(one.Under)
 		for _, path := range one.Kept {
 			if !kept.covers(read(path, false)) {
 				t.Errorf("%s does not keep %s", one.Under, path)
@@ -69,7 +69,7 @@ func TestAWallKeepsEveryPathInTheListAndLeavesTheRest(t *testing.T) {
 	}
 	// A path with more segments than a path is read to is kept by every
 	// wall, wherever it leads.
-	staff := part{base: "/admin"}
+	staff := under("/admin")
 	if staff.covers(read(strings.Repeat("/x", listed.Deepest), false)) || !staff.covers(read(strings.Repeat("/x", listed.Deepest+1), false)) {
 		t.Errorf("a path is read to %d segments", listed.Deepest)
 	}

@@ -1,6 +1,9 @@
 # Runs the package's tests on every line of Go it says it runs on: the
 # reading of a path, the wall by itself, and the wall before a real
-# router behind a real server, asked by the check.
+# router behind a real server, asked by the check. And measures what
+# the wall takes of a request against the last release: a release of
+# this package is a tag and nothing more, so every commit is measured
+# before one is tagged.
 name: go
 
 on:
@@ -66,3 +69,22 @@ jobs:
           go-version: "1.27"
           cache: false
       - run: test -z "$(gofmt -l .)"
+
+  speed:
+    name: No slower than the last release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The last release is a tag, which is checked out beside this
+          # commit and measured on the same machine.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: false
+      # What measures is a module of its own, as the routers are.
+      - run: go vet .
+        working-directory: bench
+      # Node.js, which is on the runner, runs what compares the two.
+      - run: node bench/compare.js --tags 'v*' --require-release -- go run -C bench .
